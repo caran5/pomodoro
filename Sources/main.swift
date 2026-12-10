@@ -44,6 +44,10 @@ final class PomodoroModel: ObservableObject {
     @Published var finishedLabel = ""
     @Published var now = Date()
     @Published var mini = false
+    /// which pixel character is shown; remembered between launches
+    @Published var buddy = Buddy(rawValue: UserDefaults.standard.string(forKey: "buddy") ?? "") ?? .capybara {
+        didSet { UserDefaults.standard.set(buddy.rawValue, forKey: "buddy") }
+    }
     @Published var focusMin = 25 { didSet { minutesChanged() } }
     @Published var shortMin = 5 { didSet { minutesChanged() } }
     @Published var longMin = 15 { didSet { minutesChanged() } }
@@ -271,7 +275,7 @@ struct FullView: View {
                 .padding(.top, 22)
 
             HStack(alignment: .center, spacing: 34) {
-                Capybara(progress: m.progress, px: 7.5, sparkles: !m.running || m.blink)
+                BuddyView(buddy: m.buddy, progress: m.progress, px: 7.5, sparkles: !m.running || m.blink)
                 Readout(m: m, scale: 1, showStatus: true)
             }
             .padding(.top, 22)
@@ -283,6 +287,7 @@ struct FullView: View {
                 KeyButton(key: "r", label: "reset") { m.reset() }
                 KeyButton(key: "s", label: "skip") { m.skip() }
                 KeyButton(key: "p", label: "floating window") { m.mini = true }
+                KeyButton(key: "c", label: "character") { m.buddy = m.buddy.next }
             }
 
             HStack(spacing: 20) {
@@ -305,7 +310,7 @@ struct MiniView: View {
 
     var body: some View {
         HStack(spacing: 18) {
-            Capybara(progress: m.progress, px: 3.5, sparkles: !m.running || m.blink)
+            BuddyView(buddy: m.buddy, progress: m.progress, px: 3.5, sparkles: !m.running || m.blink)
             Readout(m: m, scale: 0.52, showStatus: false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -343,68 +348,331 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Capybara
+// MARK: - Characters
 
-/// A pixel capybara with a tomato on its head; the tomato ripens from the bottom up
-/// as the session progresses, and sparkles twinkle beside it.
-struct Capybara: View {
+/// A pixel-art character. Cells whose character is in `unripe` start in that colour and
+/// switch to their real colour row by row, bottom-up through `fillRows`, as the session
+/// progresses. `*` cells are sparkles that twinkle while the session has some progress.
+struct Sprite {
+    let grid: [String]
+    let colors: [Character: Color]
+    let unripe: [Character: Color]
+    let fillRows: ClosedRange<Int>
+    let sparkle: Color
+    var width: Int { grid.map(\.count).max() ?? 0 }
+    var height: Int { grid.count }
+}
+
+enum Buddy: String, CaseIterable {
+    case capybara, frog, tomato, scientist, panda, cheetah, otter, penguin
+
+    var name: String {
+        switch self {
+        case .capybara: return "Capybara"
+        case .frog: return "MEP Frog"
+        case .tomato: return "Tomato"
+        case .scientist: return "Scientist"
+        case .panda: return "Panda"
+        case .cheetah: return "Cheetah"
+        case .otter: return "Sea Otter"
+        case .penguin: return "Penguin"
+        }
+    }
+
+    var next: Buddy {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
+    var sprite: Sprite {
+        switch self {
+        case .capybara: return Self.capybaraSprite
+        case .frog: return Self.frogSprite
+        case .tomato: return Self.tomatoSprite
+        case .scientist: return Self.scientistSprite
+        case .panda: return Self.pandaSprite
+        case .cheetah: return Self.cheetahSprite
+        case .otter: return Self.otterSprite
+        case .penguin: return Self.penguinSprite
+        }
+    }
+
+    /// Every sprite is drawn inside a box this many pixels big, so switching doesn't shift the layout.
+    static let boxWidth = 22, boxHeight = 19
+
+    /// A capybara with a tomato on its head; the tomato ripens.
+    static let capybaraSprite = Sprite(
+        grid: [
+            "...............L....*.",
+            ".............RLLLR....",
+            "............RRRRRRR..*",
+            "............RRRRRRr...",
+            "..........dd.rrrrr.*..",
+            "..........dBBBBBBBBB..",
+            ".....BBBBBBBBBBBBBBBB.",
+            "...BBBBBBBBBBBBBEBBBBB",
+            "..BBBBBBBBBBBBBBBBBBNB",
+            ".BBBBBBBBBBBBBDBBBBBBB",
+            ".BBBBBBBBBBBBBDBBBBBBB",
+            "BBBBBBBBBBBBBBBDmmmmm.",
+            "BBBBBBBBBBBBBBBBD.....",
+            "BBBBBBBBBBBBBBBBD.....",
+            ".BBBBBBBBBBBBBBBD.....",
+            ".DBBBBBBBBBBBBBD......",
+            "..DD..DD....DD.DD.....",
+            "..DD..DD....DD.DD.....",
+        ],
+        colors: [
+            "B": Color(hex: 0xA87445), "D": Color(hex: 0x7A502E), "d": Color(hex: 0x7A502E),
+            "m": Color(hex: 0x8E5E37), "E": Color(hex: 0x1A120E), "N": Color(hex: 0x3E2618),
+            "R": .coral, "r": .coralDark, "L": .leaf,
+        ],
+        unripe: ["R": Color(hex: 0x4A4442), "r": Color(hex: 0x3D3937)],
+        fillRows: 1...4,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A frog that turns green from the feet up.
+    static let frogSprite = Sprite(
+        grid: [
+            "...GGGG......GGGG...",
+            "..GWWWWG....GWWWWG..",
+            "..GWKKWG....GWKKWG.*",
+            "..GWKKWGGGGGGWKKWG..",
+            "..GGWWGGGGGGGGWWGG*.",
+            ".GGGGGGGGGGGGGGGGGG.",
+            ".GGcGGGGGGGGGGGGcGG*",
+            ".GGGMGGGGGGGGGGMGGG.",
+            "..GGGMMMMMMMMMMGGG..",
+            "...GGGGGGGGGGGGGG...",
+            "..GGGYYYYYYYYYYGGG..",
+            ".GGGYYYYYYYYYYYYGGG.",
+            ".GGGYYYYYYYYYYYYGGG.",
+            "GGGGGYYYYYYYYYYGGGGG",
+            "GgGgGGGGGGGGGGGGgGgG",
+            "gggg............gggg",
+        ],
+        colors: [
+            "G": Color(hex: 0x6FB04A), "g": Color(hex: 0x4E8A34), "Y": Color(hex: 0xD8E8A0),
+            "W": Color(hex: 0xF5F3EF), "K": Color(hex: 0x111111),
+            "c": Color(hex: 0xE89A8A), "M": Color(hex: 0x2E4A22),
+        ],
+        unripe: ["G": Color(hex: 0x4A4442), "g": Color(hex: 0x3D3937), "Y": Color(hex: 0x5A5552)],
+        fillRows: 0...15,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A tomato that ripens from green to red, bottom-up.
+    static let tomatoSprite = Sprite(
+        grid: [
+            "........LL.........",
+            "......L.LL.L.....*.",
+            ".....LLLLLLLL......",
+            "...RRRLLRRLLRRR...*",
+            "..RRRRRRRRRRRRRR...",
+            ".RRRRRRRRRRRRRhRR.*",
+            ".RRRRRRRRRRRRRhhR..",
+            "RRRRRRRRRRRRRRRhRR.",
+            "RRRREERRRRRREERRRR.",
+            "RRRREERRRRRREERRRR.",
+            "RRRRRRRRRRRRRRRRRR.",
+            "RRRccRRRrrRRRccRRR.",
+            "RRRRRRRRRrrRRRRRRR.",
+            ".RRRRRRRRRRRRRRRR..",
+            ".RRRRRRRRRRRRRRRR..",
+            "..RRRRRRRRRRRRRR...",
+            "...rrRRRRRRRRrr....",
+            ".....rrrrrrrr......",
+        ],
+        colors: [
+            "R": .coral, "r": .coralDark, "h": Color(hex: 0xF2A893), "L": .leaf,
+            "E": Color(hex: 0x1A120E), "c": Color(hex: 0xF0A0A0),
+        ],
+        unripe: ["R": Color(hex: 0x7FA35A), "r": Color(hex: 0x5E7F42),
+                 "h": Color(hex: 0xA8C88A), "c": Color(hex: 0x95B872)],
+        fillRows: 3...17,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A panda; the bamboo beside it grows green.
+    static let pandaSprite = Sprite(
+        grid: [
+            "..KK..........KK....L.",
+            ".KKKK.WWWWWW.KKKK..LB.",
+            ".KKKWWWWWWWWWWKKK...B.",
+            "..KWWWWWWWWWWWWK....b.",
+            "..WWWWWWWWWWWWWW....B.",
+            ".WWWKKKWWWWKKKWWW...B.",
+            ".WWKKEKWWWWKEKKWW...B.",
+            ".WWKKKKWWWWKKKKWW...b.",
+            ".WWWKKWWWNNWWKKWWW..B.",
+            ".WWPWWWWWWNWWWWPWW..B.",
+            "..WWWWWWWMWMWWWWW..LB.",
+            "...WWWWWWWWWWWWW...Lb.",
+            "..KKKWWWWWWWWKKKKKKKB.",
+            ".KKKKWWWWWWWWKKKKKKKB.",
+            ".KKKWWWWWWWWWWKKK...B.",
+            ".KKWWWWWWWWWWWWKK...b.",
+            "..KKKWWWWWWWWKKK....B.",
+            ".KKKK.WWWWWW.KKKK...B.",
+            ".KKKK........KKKK..BBB",
+        ],
+        colors: ["K": Color(hex: 0x1C1C1C), "W": Color(hex: 0xF2F0EC), "E": Color(hex: 0xFFFFFF), "N": Color(hex: 0x1C1C1C), "M": Color(hex: 0x1C1C1C), "P": Color(hex: 0xF0A8A8), "B": Color(hex: 0x7CB342), "b": Color(hex: 0x4E7D2A), "L": Color(hex: 0x9CCC65)],
+        unripe: ["B": Color(hex: 0x4A4442), "b": Color(hex: 0x3D3937), "L": Color(hex: 0x5A5552)],
+        fillRows: 0...18,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A cheetah that gets its colour from the paws up, with speed lines.
+    static let cheetahSprite = Sprite(
+        grid: [
+            "................Y..Y..",
+            "...............YYYYYY.",
+            "...............YYEYYYY",
+            "...............YKYYWWN",
+            "..Y............YKYWWW.",
+            ".Y.............YYWWW..",
+            "*Y.YYYYYYYYYYYYYYY....",
+            "..YYSYYYSYYYSYYYYY....",
+            "*..YYYYSYYYSYYYSYY....",
+            "...YSYYYYSYYYYYYYY....",
+            "*..YYYSYYYYSYYSYYY....",
+            "....WWWWWWWWWWWWW.....",
+            "....YY.YY....YY.YY....",
+            "....YY.YY....YY.YY....",
+            "....YS.YS....YS.YS....",
+            "....YY.YY....YY.YY....",
+            "...YYY.YYY..YYY.YYY...",
+        ],
+        colors: ["Y": Color(hex: 0xE0A848), "S": Color(hex: 0x3A2A1A), "W": Color(hex: 0xF5EBD8), "K": Color(hex: 0x1A1A1A), "E": Color(hex: 0x1A1A1A), "N": Color(hex: 0x3A2A1A)],
+        unripe: ["Y": Color(hex: 0x4A4442), "W": Color(hex: 0x5A5552)],
+        fillRows: 0...16,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A sea otter floating with a clam, colouring in from the water up.
+    static let otterSprite = Sprite(
+        grid: [
+            ".....BB........BB.....",
+            "....BBBBBBBBBBBBBB....",
+            "...BBBBBBBBBBBBBBBB...",
+            "...BBllllllllllllBB...",
+            "..BBlllKllllllKlllBB..",
+            "..BBlllKllllllKlllBB..",
+            "..BBllllllNNllllllBB..",
+            "..BBlllllMllMlllllBB..",
+            "...BBllllllllllllBB...",
+            "....BBBBBBBBBBBBBB....",
+            "...BBBBBBBBBBBBBBBB...",
+            "..BBBBBPPPPPPPPBBBBB..",
+            "..BBBBdPpPPpPPpdBBBB..",
+            "..BBBBBdPPPPPPdBBBBB..",
+            "AAABBBBBBBBBBBBBBBBAAA",
+            "AaaAAAaaAAAAaaAAAaaAAa",
+            "AAAAAAAAAAAAAAAAAAAAAA",
+        ],
+        colors: ["B": Color(hex: 0x8A5A3A), "l": Color(hex: 0xD8C0A0), "K": Color(hex: 0x1A1A1A), "N": Color(hex: 0x1A1A1A), "M": Color(hex: 0x5A3A2A), "P": Color(hex: 0xF0B0A8), "p": Color(hex: 0xC88078), "d": Color(hex: 0x5A3A22), "A": Color(hex: 0x5BA4CF), "a": Color(hex: 0x8CC4E4)],
+        unripe: ["B": Color(hex: 0x4A4442), "l": Color(hex: 0x5A5552), "d": Color(hex: 0x3D3937), "P": Color(hex: 0x5A5552), "p": Color(hex: 0x4A4442)],
+        fillRows: 0...14,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A goofy penguin with mismatched eyes, balancing a fish on its head; the fish fills in.
+    static let penguinSprite = Sprite(
+        grid: [
+            "......FFFF..f........",
+            ".....FeFFFFff........",
+            "......FFFF..f........",
+            ".......KKKKKK........",
+            "......KKKKKKKK.......",
+            ".....KWWWWKKKKK......",
+            ".....WWWWWWKWWKK.....",
+            ".K..KWWWWWWKWEKK.....",
+            ".KK.KWWEEWWKKKKK.....",
+            "..KKKWWEEWWOOOOOO....",
+            "...KKKWWWWOOOOOOOO...",
+            "...KKKKKKKKRRRRKKK...",
+            "....KKWWWWWWRRWWKKK..",
+            "....KWWWWWWWRRWWKKKK.",
+            "....KWWWWWWWWWWWK..KK",
+            "....KWWWWWWWWWWWK....",
+            "....KKWWWWWWWWWKK....",
+            ".....KKKKKKKKKKK.....",
+            "...OOOO.....OOOO.....",
+        ],
+        colors: ["K": Color(hex: 0x1C1C24), "W": Color(hex: 0xF2F0EC), "E": Color(hex: 0x1C1C24), "O": Color(hex: 0xF0A030), "R": Color(hex: 0xE05A6A), "F": Color(hex: 0x8FB8DE), "f": Color(hex: 0x5A88B8), "e": Color(hex: 0x1C1C24)],
+        unripe: ["F": Color(hex: 0x4A4442), "f": Color(hex: 0x3D3937)],
+        fillRows: 0...2,
+        sparkle: Color(hex: 0xFFE7A8))
+
+    /// A cool scientist in shades holding a flask; the flask fills up.
+    static let scientistSprite = Sprite(
+        grid: [
+            "..H..HH..HH..H......",
+            ".HHH.HHHHHH.HHH.....",
+            "HHHHHHHHHHHHHHHH....",
+            "HHhHHHHHHHHHHhHH....",
+            "HhHSSSSSSSSSSHhH.*..",
+            ".HSSSSSSSSSSSSH.....",
+            ".HGGGGGGGGGGGGH...*.",
+            ".HGxgggGGxgggGH.....",
+            "..SGggGSSGggGS..*...",
+            "..SSSSSSSSSSSS.KKKK.",
+            "..SSSSSsSSSSSS..KK..",
+            "...SSMMMMMMSS...KK..",
+            "....SSSSSSSS...KLLK.",
+            "..WWWWwTTwWWWW.KLLK.",
+            ".WWWWWwTTwWWWWKLLLLK",
+            ".WWwWWwTTwWWSSKLLLLK",
+            ".WWwWWwTTwWWWWKKKKKK",
+            ".WWwWWWwwWWWWW......",
+            ".WWwWWWWWWWWWW......",
+        ],
+        colors: [
+            "H": Color(hex: 0xF5F3EF), "h": Color(hex: 0xB9B4AE),
+            "S": Color(hex: 0xE8B08A), "s": Color(hex: 0xC98E6A),
+            "G": Color(hex: 0x111111), "g": Color(hex: 0x3FB8C9), "x": Color(hex: 0xFFFFFF),
+            "M": Color(hex: 0x7A3B2E),
+            "W": Color(hex: 0xE9DCC6), "w": Color(hex: 0xB3A68F), "T": .coral,
+            "K": Color(hex: 0xA9C7D6), "L": Color(hex: 0x8FE36B),
+        ],
+        unripe: ["L": Color(hex: 0x3A4448)],
+        fillRows: 12...15,
+        sparkle: Color(hex: 0xC6F7A8))
+}
+
+struct BuddyView: View {
+    let buddy: Buddy
     var progress: Double = 1
     let px: CGFloat
     var sparkles = false
-
-    static let grid = [
-        "...............L....*.",
-        ".............RLLLR....",
-        "............RRRRRRR..*",
-        "............RRRRRRr...",
-        "..........dd.rrrrr.*..",
-        "..........dBBBBBBBBB..",
-        ".....BBBBBBBBBBBBBBBB.",
-        "...BBBBBBBBBBBBBEBBBBB",
-        "..BBBBBBBBBBBBBBBBBBNB",
-        ".BBBBBBBBBBBBBDBBBBBBB",
-        ".BBBBBBBBBBBBBDBBBBBBB",
-        "BBBBBBBBBBBBBBBDmmmmm.",
-        "BBBBBBBBBBBBBBBBD.....",
-        "BBBBBBBBBBBBBBBBD.....",
-        ".BBBBBBBBBBBBBBBD.....",
-        ".DBBBBBBBBBBBBBD......",
-        "..DD..DD....DD.DD.....",
-        "..DD..DD....DD.DD.....",
-    ]
-
-    static let colors: [Character: Color] = [
-        "B": Color(hex: 0xA87445), "D": Color(hex: 0x7A502E), "d": Color(hex: 0x7A502E),
-        "m": Color(hex: 0x8E5E37), "E": Color(hex: 0x1A120E), "N": Color(hex: 0x3E2618),
-        "R": .coral, "r": .coralDark, "L": .leaf,
-    ]
-    static let unripe: [Character: Color] = ["R": Color(hex: 0x4A4442), "r": Color(hex: 0x3D3937)]
-    static let sparkle = Color(hex: 0xFFE7A8)
+    /// draw inside the shared fixed-size box (true) or trimmed to the sprite (false)
+    var boxed = true
 
     var body: some View {
+        let sp = buddy.sprite
+        let w = CGFloat(boxed ? Buddy.boxWidth : sp.width) * px
+        let h = CGFloat(boxed ? Buddy.boxHeight : sp.height) * px
         Canvas { ctx, _ in
-            let filled = Int((progress * 4).rounded()) // ripe tomato rows (1-4), counted from the bottom
+            // centre horizontally, sit on the bottom edge
+            let ox = ((w - CGFloat(sp.width) * px) / 2).rounded()
+            let oy = (h - CGFloat(sp.height) * px).rounded()
+            let rows = sp.fillRows.count
+            let filled = Int((progress * Double(rows)).rounded())
             let gap = px >= 5 ? max(1, px * 0.14) : 0
-            for (r, row) in Self.grid.enumerated() {
+            for (r, row) in sp.grid.enumerated() {
                 for (c, ch) in row.enumerated() where ch != "." {
                     let color: Color
-                    switch ch {
-                    case "R", "r":
-                        color = (4 - r) < filled ? Self.colors[ch]! : Self.unripe[ch]!
-                    case "*":
+                    if ch == "*" {
                         guard sparkles && filled > 0 else { continue }
-                        color = Self.sparkle
-                    default:
-                        guard let c = Self.colors[ch] else { continue }
-                        color = c
-                    }
-                    let x0 = (CGFloat(c) * px).rounded(), x1 = (CGFloat(c + 1) * px).rounded()
-                    let y0 = (CGFloat(r) * px).rounded(), y1 = (CGFloat(r + 1) * px - gap).rounded()
+                        color = sp.sparkle
+                    } else if let raw = sp.unripe[ch], sp.fillRows.contains(r) {
+                        color = (sp.fillRows.upperBound - r) < filled ? sp.colors[ch]! : raw
+                    } else if let col = sp.colors[ch] {
+                        color = col
+                    } else { continue }
+                    // snap to whole points so neighbouring blocks don't show hairline seams
+                    let x0 = (ox + CGFloat(c) * px).rounded(), x1 = (ox + CGFloat(c + 1) * px).rounded()
+                    let y0 = (oy + CGFloat(r) * px).rounded(), y1 = (oy + CGFloat(r + 1) * px - gap).rounded()
                     ctx.fill(Path(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)), with: .color(color))
                 }
             }
         }
-        .frame(width: px * 22, height: px * 18)
+        .frame(width: w, height: h)
     }
 }
 
@@ -416,7 +684,7 @@ func makeIcon(size: CGFloat) -> NSImage? {
         RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
             .fill(Color.panel)
             .frame(width: size * 0.82, height: size * 0.82)
-        Capybara(px: size * 0.031)
+        BuddyView(buddy: .capybara, px: size * 0.031, boxed: false)
     }
     .frame(width: size, height: size)
     let r = ImageRenderer(content: view)
@@ -436,7 +704,7 @@ struct OverlayView: View {
         ZStack {
             Color.panel.opacity(0.97)
             VStack(spacing: 26) {
-                Capybara(px: 9, sparkles: m.blink)
+                BuddyView(buddy: m.buddy, px: 9, sparkles: m.blink)
                 VStack(spacing: 14) {
                     Text("~/lab: reaction complete")
                         .font(mono(16))
@@ -477,7 +745,7 @@ final class OverlayWindow: NSWindow {
 
 // MARK: - App
 
-/// Lives in the menu bar: the bar shows a capybara + time, a click opens the timer,
+/// Lives in the menu bar: the bar shows the chosen character + time, a click opens the timer,
 /// and `p` pops out a small floating window that stays on top of everything.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = PomodoroModel()
@@ -546,6 +814,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.$done.removeDuplicates().sink { [weak self] done in
             DispatchQueue.main.async { done ? self?.showOverlay() : self?.hideOverlay() }
         }.store(in: &subs)
+        model.$buddy.dropFirst().removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.statusItem.button?.image = self?.makeBarIcon() }
+        }.store(in: &subs)
         model.$mini.dropFirst().removeDuplicates().sink { [weak self] in self?.setMini($0) }.store(in: &subs)
 
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -564,6 +835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case "r": self.model.reset()
             case "s": self.model.skip()
             case "p": self.model.mini.toggle()
+            case "c": self.model.buddy = self.model.buddy.next
             default:
                 if e.keyCode == 53 {
                     if !self.overlays.isEmpty { self.hideOverlay() }
@@ -608,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @MainActor
     func makeBarIcon() -> NSImage? {
-        let r = ImageRenderer(content: Capybara(px: 1))
+        let r = ImageRenderer(content: BuddyView(buddy: model.buddy, px: 1, boxed: false))
         r.scale = NSScreen.main?.backingScaleFactor ?? 2
         return r.nsImage
     }
@@ -649,6 +921,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         add(model.mini ? "Hide Floating Window" : "Show Floating Window", #selector(menuMini))
         add("Open Timer", #selector(menuOpen))
         menu.addItem(.separator())
+        let chars = NSMenu()
+        for b in Buddy.allCases {
+            let i = NSMenuItem(title: b.name, action: #selector(menuBuddy(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = b.rawValue
+            i.state = b == model.buddy ? .on : .off
+            chars.addItem(i)
+        }
+        let charItem = NSMenuItem(title: "Character", action: nil, keyEquivalent: "")
+        charItem.submenu = chars
+        menu.addItem(charItem)
+        menu.addItem(.separator())
         add("Quit Pomodoro", #selector(menuQuit), "q")
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
@@ -660,6 +944,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func menuSkip() { model.skip() }
     @objc func menuMini() { model.mini.toggle() }
     @objc func menuOpen() { showPopover() }
+    @objc func menuBuddy(_ item: NSMenuItem) {
+        if let raw = item.representedObject as? String, let b = Buddy(rawValue: raw) { model.buddy = b }
+    }
     @objc func menuQuit() { NSApp.terminate(nil) }
 
     // MARK: full-screen overlay
